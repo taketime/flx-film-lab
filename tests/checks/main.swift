@@ -2169,7 +2169,7 @@ do {
     let onePixel = 0.5 / Double(full.outputHeight)
     check(abs(fullRatio - 0.8) <= onePixel,
           "drawn on the proxy, it is 4:5 in whole pixels at full size too (\(full.outputWidth)x\(full.outputHeight))")
-    for aspect in [CropAspect.threeTwo, .fourThree, .panoramic] {
+    for aspect in [CropAspect.square, .threeTwo, .fourThree, .panoramic] {
         var a = FrameGeometry()
         a.setAspect(aspect, frame: proxy)
         a.setStraighten(-14)
@@ -2177,6 +2177,12 @@ do {
         let kept = close(ratio(r), aspect.longOverShort!, within: 1e-9)
         check(a.contains(r, frame: proxy) && kept,
               "\(aspect.rawValue), levelled -14°, keeps its proportions inside the picture")
+    }
+    for (width, height) in [(6048, 4032), (4032, 6048)] {
+        let square = FrameGeometry(aspect: .square)
+        let map = GeometryMap(square, sourceWidth: width, sourceHeight: height)
+        check(map.outputWidth == 4032 && map.outputHeight == 4032,
+              "1:1 on a \(width)x\(height) frame keeps the full short side: \(map.outputWidth)x\(map.outputHeight)")
     }
     var custom = FrameGeometry()
     custom.customWidth = 7
