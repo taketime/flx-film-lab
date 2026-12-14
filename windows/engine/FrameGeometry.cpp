@@ -38,9 +38,9 @@ Affine Affine::inverted() const
 
 const std::vector<CropAspect> &cropAspects()
 {
-    static const std::vector<CropAspect> all{CropAspect::Original, CropAspect::ThreeTwo, CropAspect::FourThree,
-                                             CropAspect::FiveFour, CropAspect::Panoramic, CropAspect::Custom,
-                                             CropAspect::Free};
+    static const std::vector<CropAspect> all{CropAspect::Original, CropAspect::Square, CropAspect::ThreeTwo,
+                                             CropAspect::FourThree, CropAspect::FiveFour, CropAspect::Panoramic,
+                                             CropAspect::Custom, CropAspect::Free};
     return all;
 }
 
@@ -48,6 +48,7 @@ std::string cropAspectName(CropAspect aspect)
 {
     switch (aspect) {
     case CropAspect::Original: return "Original";
+    case CropAspect::Square: return "1:1";
     case CropAspect::ThreeTwo: return "3:2";
     case CropAspect::FourThree: return "4:3";
     case CropAspect::FiveFour: return "5:4";
@@ -72,6 +73,7 @@ namespace {
 std::optional<double> longOverShort(CropAspect a)
 {
     switch (a) {
+    case CropAspect::Square: return 1.0;
     case CropAspect::ThreeTwo: return 3.0 / 2.0;
     case CropAspect::FourThree: return 4.0 / 3.0;
     case CropAspect::FiveFour: return 5.0 / 4.0;

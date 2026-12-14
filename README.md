@@ -844,7 +844,7 @@ in the inspector) shows the whole frame, turned and levelled, with the crop on
 it. Drag a corner or an edge to size the crop, or inside it to move it, then
 Done (Return) keeps it and Cancel (Escape) goes back.
 
-- **Proportions:** Original, 3:2, 4:3, 5:4, 65:24, Custom (any width to height)
+- **Proportions:** Original, 1:1, 3:2, 4:3, 5:4, 65:24, Custom (any width to height)
   or Free. The button beside them stands the crop up or lays it down. A fixed
   proportion holds to the pixel at any size: drawn on the preview, a 4:5 crop
   exports at 4:5.

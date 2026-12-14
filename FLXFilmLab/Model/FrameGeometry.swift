@@ -4,6 +4,7 @@ import Foundation
 /// The proportions a crop keeps.
 enum CropAspect: String, Codable, CaseIterable, Identifiable {
     case original = "Original"
+    case square = "1:1"
     case threeTwo = "3:2"
     case fourThree = "4:3"
     case fiveFour = "5:4"
@@ -16,6 +17,7 @@ enum CropAspect: String, Codable, CaseIterable, Identifiable {
     /// Long side over short, where the preset fixes it.
     var longOverShort: Double? {
         switch self {
+        case .square: return 1
         case .threeTwo: return 3.0 / 2.0
         case .fourThree: return 4.0 / 3.0
         case .fiveFour: return 5.0 / 4.0

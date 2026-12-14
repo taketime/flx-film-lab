@@ -42,7 +42,7 @@ struct Affine {
 };
 
 // The proportions a crop keeps.
-enum class CropAspect { Original, ThreeTwo, FourThree, FiveFour, Panoramic, Custom, Free };
+enum class CropAspect { Original, Square, ThreeTwo, FourThree, FiveFour, Panoramic, Custom, Free };
 const std::vector<CropAspect> &cropAspects();
 std::string cropAspectName(CropAspect aspect);     // its raw value: "Original", "3:2", ...
 CropAspect cropAspectNamed(const std::string &name);
