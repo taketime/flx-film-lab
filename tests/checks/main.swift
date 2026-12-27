@@ -58,6 +58,15 @@ func baseRecipe(film: String) throws -> Recipe {
     return r
 }
 
+// What the check of renderers made at once (below) starts, a fresh process each
+// time: 16 renderers and clip pipelines at once, before this one's first.
+if CommandLine.arguments.contains("--renderers-at-once") {
+    DispatchQueue.concurrentPerform(iterations: 16) { i in
+        if i % 4 == 3 { _ = try! FramePipeline() } else { _ = try! Renderer() }
+    }
+    exit(ShaderLibrary.loadedAhead == ["flx", "motion"] ? 0 : 1)
+}
+
 let renderer = try Renderer()
 let stops: [Float] = [-2, -1, 0, 1, 2, 8]   // the last one is clear film / paper white
 renderer.setImage(greyWedge(stops), width: stops.count, height: 1)
@@ -72,6 +81,32 @@ do {
     check(ShaderLibrary.loadedAhead.contains("flx") == ahead,
           ahead ? "the engine's shaders load compiled ahead (build/shaders/flx.metallib)"
                 : "the engine's shaders compile from source (no library compiled ahead)")
+}
+
+print("renderers made at once, as the app makes the editor's, the sidebar's and a clip's")
+if ShaderLibrary.loadedAhead.contains("flx") {
+    // In processes of their own, for a library is noted (`loadedAhead`) as a
+    // process first loads it, which this one has: here, no number of renderers
+    // would do it again. Noted without a lock, as in 2.1 to 2.4, two at the
+    // same moment crashed ("Duplicate elements of type 'String' were found in
+    // a Set").
+    let starts = 40
+    var failed = 0
+    for _ in 0..<starts {
+        let child = Process()
+        child.executableURL = Bundle.main.executableURL
+        child.arguments = ["--renderers-at-once"]
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        let limit = DispatchWorkItem { child.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60, execute: limit)
+        child.waitUntilExit()
+        limit.cancel()
+        if child.terminationReason != .exit || child.terminationStatus != 0 { failed += 1 }
+    }
+    check(failed == 0, "16 at once in \(starts) fresh processes: \(failed) of them failed")
+} else {
+    print("   skip no library compiled ahead")
 }
 
 print("exposure reaches the film stage")
@@ -1853,6 +1888,27 @@ do {
     let tooSmallRight = tooSmall.longEdge == ExportSize.standardLongEdge
     check(freshRight && setRight && backRight && tooSmallRight,
           "the export size kept between launches: full size first, a long edge set, kept while full size is chosen")
+
+    // Where Export and Export Selected first offer to save (ExportDestination).
+    let pictures = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("flx-checks-roll-\(getpid())")
+    let own = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("flx-checks-exports-\(getpid())")
+    try? FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: own) }
+    let byPicture = ExportDestination.start(for: pictures, defaults) == pictures
+        && ExportDestination.current(defaults) == .pictureFolder
+    defaults.set(ExportDestination.ownFolder.rawValue, forKey: ExportDestination.key)
+    let noneSet = ExportDestination.start(for: pictures, defaults) == pictures
+    defaults.set(own.path, forKey: ExportDestination.folderKey)
+    let ownSet = ExportDestination.start(for: pictures, defaults)?.path == own.path
+    let gone = own.appendingPathComponent("taken away")
+    defaults.set(gone.path, forKey: ExportDestination.folderKey)
+    let goneFalls = ExportDestination.start(for: pictures, defaults) == pictures
+    defaults.set(own.path, forKey: ExportDestination.folderKey)
+    defaults.set(ExportDestination.pictureFolder.rawValue, forKey: ExportDestination.key)
+    let backToPicture = ExportDestination.start(for: pictures, defaults) == pictures
+        && ExportDestination.ownFolder(defaults)?.path == own.path
+    check(byPicture && noneSet && ownSet && goneFalls && backToPicture,
+          "Export first offers the picture's folder, or a folder of one's own while it is there, kept while the picture's is chosen")
 }
 
 print("the preview's decode keeps to the light that was there")
@@ -1916,6 +1972,77 @@ do {
         threw = true
     }
     check(threw && stoppedAt == 3, "and stops at the band it is told to")
+}
+
+print("a picture gets the least colour noise reduction that does what Apple's does")
+do {
+    // As measured: a Lumix S9 at ISO 4000, a Leica M at 800, a D700 at 1600,
+    // and a picture Apple's amount takes nothing from.
+    let amounts: [Float] = [0.05, 0.1, 0.2, 0.3, 0.5]
+    let s9 = RawLoader.leastNoiseReduction(amounts: amounts, noise: [0.011, 0.010, 0.010, 0.010, 0.010], without: 0.080)
+    let leica = RawLoader.leastNoiseReduction(amounts: amounts, noise: [0.047, 0.047, 0.018, 0.0054, 0.005], without: 0.047)
+    let d700 = RawLoader.leastNoiseReduction(amounts: amounts, noise: [0.229, 0.229, 0.107, 0.093, 0.026], without: 0.229)
+    let clean = RawLoader.leastNoiseReduction(amounts: amounts, noise: [0.02, 0.02, 0.02, 0.02, 0.02], without: 0.02)
+    check(s9 == 0.05 && leica == 0.3 && d700 == 0.5 && clean == 0.05,
+          "0.05 where that is all it takes, 0.3 or Apple's 0.5 where less leaves the noise (\(s9), \(leica), \(d700), \(clean))")
+
+    // The measure: noise of a known size in red and blue, the same in every
+    // block whatever its light, and read from the right decode of several.
+    func flat(_ spread: Float) -> CIImage {
+        let w = 480, h = 420
+        var px = [Float](repeating: 1, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let level: Float = x < w / 2 ? 0.1 : 0.4
+                let sign: Float = (x + y) % 2 == 0 ? 1 : -1
+                let i = (y * w + x) * 4
+                px[i] = level * (1 + sign * spread)
+                px[i + 1] = level
+                px[i + 2] = level * (1 - sign * spread)
+            }
+        }
+        let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+        return CIImage(bitmapData: data, bytesPerRow: w * 16, size: CGSize(width: w, height: h), format: .RGBAf,
+                       colorSpace: RawLoader.workingColorSpace)
+    }
+    let context = CIContext(options: RawLoader.contextOptions)
+    let measured = RawLoader.colourNoise(in: [flat(0.2), flat(0.05), flat(0)], context: context) ?? []
+    check(measured.count == 3 && abs(measured[0] - 0.2) < 0.005 && abs(measured[1] - 0.05) < 0.002 && measured[2] < 1e-4,
+          "the colour noise measured is the noise put in, decode by decode: \(measured.map { String(format: "%.4f", $0) })")
+    let small = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 300, height: 300))
+    check(RawLoader.colourNoise(in: [small], context: context) == nil, "a picture too small to measure is left alone")
+
+    // On the sample raws, one per camera from ISO 800 and one below it: never
+    // more than Apple's amount, nothing changed below ISO 800, and the filter
+    // handed back as it came. (Not in the repository: skipped without them.)
+    let folder = URL(fileURLWithPath: "Test Files/Test RAW files")
+    var chosen: [String: URL] = [:]
+    for url in ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+        .filter({ RawLoader.isRawFile($0) }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        let properties = RawLoader.metadata(of: url)
+        let tiff = properties?[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let exif = properties?[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        guard let iso = (exif?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber])?.first?.doubleValue else { continue }
+        let model = (tiff?[kCGImagePropertyTIFFModel] as? String)?.trimmingCharacters(in: .whitespaces) ?? "?"
+        let key = model + (iso >= RawLoader.measuredFromISO ? " from ISO 800" : " below")
+        if chosen[key] == nil { chosen[key] = url }
+    }
+    if chosen.isEmpty { print("   skip no sample raws present") }
+    var told: [String] = [], wrong: [String] = []
+    for (key, url) in chosen.sorted(by: { $0.key < $1.key }) {
+        guard let filter = CIRAWFilter(imageURL: url) else { continue }
+        let apples = filter.colorNoiseReductionAmount, sharpness = filter.sharpnessAmount
+        let amount = RawLoader.colourNoiseReduction(of: filter, url: url, context: context)
+        if key.hasSuffix("from ISO 800") { told.append("\(key.replacingOccurrences(of: " from ISO 800", with: "")) \(amount)") }
+        if amount > apples || (key.hasSuffix("below") && amount != apples)
+            || filter.colorNoiseReductionAmount != apples || filter.sharpnessAmount != sharpness {
+            wrong.append("\(key) \(url.lastPathComponent): \(amount) of \(apples)")
+        }
+    }
+    if !chosen.isEmpty {
+        check(wrong.isEmpty, wrong.isEmpty ? "never more than Apple's, and Apple's own below ISO 800: \(told.joined(separator: ", "))"
+              : "wrong amounts: \(wrong.joined(separator: "; "))")
+    }
 }
 
 print("a decode ahead waits for a slider to pause, and stops when no longer wanted")

@@ -999,6 +999,8 @@ func folderOrder() async throws {
     check(again.items.map(\.name) == ["E.jpg", "C.jpg", "B.jpg", "A.jpg", "D.jpg"], "and a folder opened later opens in it")
     browser.setOrder(.name)
     check(browser.items.map(\.name) == byName, "back to file names")
+    check(defaultsSetWhileMainWaits(),
+          "a default set on another thread while the main one waits for it (Apple's RAW library, reading the first RAW) does not hang")
 
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = .gmt
@@ -1007,6 +1009,19 @@ func folderOrder() async throws {
     check(read.map { abs($0.timeIntervalSince(expected) - 0.28) < 1e-6 } == true
           && FolderBrowser.exifDate("0000:00:00 00:00:00", subseconds: nil, offset: nil) == nil,
           "EXIF's date, hundredths and offset read as one time; a blank date as none")
+}
+
+/// Whether defaults registered on another thread are, while the main thread
+/// waits for that thread, as `FolderBrowser.shotDates` has it wait. The
+/// sidebars above are listening for changed defaults.
+@MainActor
+func defaultsSetWhileMainWaits() -> Bool {
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        UserDefaults.standard.register(defaults: ["flxApptestRegistered": true])
+        done.signal()
+    }
+    return done.wait(timeout: .now() + 5) == .success
 }
 
 @MainActor
@@ -1621,6 +1636,60 @@ func newPictures() async throws {
           "a default film no longer in the app falls back to Portra 400")
 }
 
+/// Where Export and Export Selected first offer to save (ExportDestination):
+/// the picture's folder, a duplicate's its file's, the folder on show for
+/// Export Selected; or a folder of one's own, while it is there.
+@MainActor
+func exportFolders() async throws {
+    print("export folders: the picture's, or one's own")
+    let fm = FileManager.default
+    let dir = scratch.appendingPathComponent("export-folders/Roll")
+    let own = scratch.appendingPathComponent("export-folders/Exports")
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try fm.createDirectory(at: own, withIntermediateDirectories: true)
+    let urls = ["A.tif", "B.tif"].map { dir.appendingPathComponent($0) }
+    for url in urls { try writeImage(url, width: 300, height: 200, colour: (1, 0.9, 0.8)) }
+    let suite = "flx-apptest-export-folders-\(getpid())"
+    let prefs = UserDefaults(suiteName: suite)!
+    prefs.removePersistentDomain(forName: suite)
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let library = ImageLibrary(directory: dir.deletingLastPathComponent().appendingPathComponent("library"), defaults: prefs)
+    library.saveDelay = .milliseconds(50)
+    let m = DocumentModel(presetStore: PresetStore(directory: dir.deletingLastPathComponent().appendingPathComponent("presets")),
+                          defaults: prefs, library: library)
+    func path(_ url: URL?) -> String? { url?.resolvingSymlinksInPath().path }
+    m.openFolder(dir)
+    _ = await settle(m)
+
+    m.askToExport()
+    check(m.showsExportPanel && path(m.exportPanelFolder) == path(dir) && path(m.exportSelectedFolder) == path(dir),
+          "as before, Export and Export Selected open in the picture's folder: \(m.exportPanelFolder?.path ?? "none")")
+    m.showsExportPanel = false
+    m.duplicate()
+    _ = await settle(m)
+    m.askToExport()
+    check(m.fileURL?.isDuplicate == true && path(m.exportPanelFolder) == path(dir),
+          "a duplicate's in its file's folder: \(m.fileURL?.itemName ?? "none")")
+    m.showsExportPanel = false
+
+    prefs.set(ExportDestination.ownFolder.rawValue, forKey: ExportDestination.key)
+    m.askToExport()
+    let noneYet = path(m.exportPanelFolder) == path(dir)
+    m.showsExportPanel = false
+    prefs.set(own.path, forKey: ExportDestination.folderKey)
+    m.askToExport()
+    check(noneYet && path(m.exportPanelFolder) == path(own) && path(m.exportSelectedFolder) == path(own),
+          "with a folder of one's own set, both open there; chosen with none set, still the picture's")
+    m.showsExportPanel = false
+    try fm.removeItem(at: own)
+    m.askToExport()
+    check(path(m.exportPanelFolder) == path(dir) && path(m.exportSelectedFolder) == path(dir),
+          "a folder of one's own that is not there gives way to the picture's")
+    m.showsExportPanel = false
+    m.library.save(wait: true)
+    m.library.finishWriting()
+}
+
 /// Duplicates (Duplicates.swift): a second edit of a picture, listed right
 /// after it, with settings, a flag and an undo history of its own and no
 /// second file; kept in the library and in a sidecar of its own; its export
@@ -1920,6 +1989,7 @@ try await printsKept()
 try await undoRedo()
 try await loupe()
 try await newPictures()
+try await exportFolders()
 try await run()
 try? FileManager.default.removeItem(at: scratch)
 print(failures == 0 ? "\nall app checks passed" : "\n\(failures) app check(s) failed")
